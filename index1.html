@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Gestión de Césped</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+  <style>
+    body { margin:0; display:flex; font-family:Arial; }
+    #map { width:75%; height:100vh; }
+    #panel { width:25%; padding:15px; background:#f4f4f4; border-left:1px solid #ccc; }
+
+    button {
+      width:100%;
+      padding:10px;
+      margin-top:10px;
+      border:none;
+      cursor:pointer;
+      font-weight:bold;
+    }
+
+    .ok { background:green; color:white; }
+    .info { background:orange; color:white; }
+    .no { background:red; color:white; }
+    .cerrar { background:black; color:white; }
+  </style>
+</head>
+
+<body>
+
+<div id="map"></div>
+
+<div id="panel">
+  <h3>Información</h3>
+
+  <p><strong>Zona:</strong> <span id="nombre">-</span></p>
+  <p><strong>Estado:</strong> <span id="estado">-</span></p>
+
+  <p><strong>Observación:</strong></p>
+  <textarea id="observacion" rows="4" style="width:100%;"></textarea>
+
+  <button class="ok" onclick="cambiarEstado('OK')">OK</button>
+  <button class="info" onclick="cambiarEstado('INFO')">INFO</button>
+  <button class="no" onclick="cambiarEstado('NO')">NO</button>
+
+  <button class="cerrar" onclick="cerrarCiclo()">FINALIZAR CICLO</button>
+
+  <button onclick="marcarTodoOK()" style="background:green; color:white;">
+    MARCAR TODO COMO OK
+  </button>
+
+  <button onclick="cerrarDia()" style="background:orange; color:white;">
+    CERRAR DÍA
+  </button>
+
+  <button onclick="cerrarMes()" style="background:blue; color:white;">
+    CERRAR MES
+  </button>
+</div>
+
+<script>
+
+// VARIABLES
+let selectedFeature = null;
+let selectedLayer = null;
+let geoData;
+let geoLayer;
+
+// MAPA
+var map = L.map('map').setView([2.4448, -76.6147], 13);
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png')
+.addTo(map);
+
+// COLOR
+function getColor(estado) {
+  if (!estado) return 'gray';
+  estado = estado.toUpperCase();
+  return estado === 'OK' ? 'green' :
+         estado === 'INFO' ? 'orange' :
+         estado === 'NO' ? 'red' : 'gray';
+}
+
+// FECHA
+function obtenerFechaActual() {
+  return new Date().toLocaleString();
+}
+
+// CARGAR DATOS
+fetch('poligonos.geojson')
+.then(res => res.json())
+.then(data => {
+  const guardado = localStorage.getItem("geoData");
+  geoData = guardado ? JSON.parse(guardado) : data;
+  renderMapa();
+});
+
+// RENDER MAPA
+function renderMapa() {
+
+  if (geoLayer) map.removeLayer(geoLayer);
+
+  geoLayer = L.geoJSON(geoData, {
+
+    style: f => ({
+      color: getColor(f.properties.estado),
+      fillColor: getColor(f.properties.estado),
+      weight: 2,
+      fillOpacity: 0.6
+    }),
+
+    onEachFeature: function(feature, layer) {
+
+      layer.on('click', function() {
+
+        selectedFeature = feature;
+        selectedLayer = layer;
+
+        if (!feature.properties.historial) {
+          feature.properties.historial = [];
+        }
+
+        document.getElementById('nombre').innerText =
+          feature.properties.nombre || "Sin nombre";
+
+        document.getElementById('estado').innerText =
+          feature.properties.estado || "SIN_CLASIFICAR";
+
+        document.getElementById('observacion').value =
+          feature.properties.observacion || "";
+      });
+
+    }
+
+  }).addTo(map);
+}
+
+// CAMBIAR ESTADO
+function cambiarEstado(nuevoEstado) {
+
+  if (!selectedFeature) {
+    alert("Seleccione un polígono");
+    return;
+  }
+
+  const observacion = document.getElementById("observacion").value;
+  const fecha = obtenerFechaActual();
+
+  const registro = { estado:nuevoEstado, observacion, fecha };
+
+  if (!selectedFeature.properties.historial)
+    selectedFeature.properties.historial = [];
+
+  selectedFeature.properties.historial.push(registro);
+
+  selectedFeature.properties.estado = nuevoEstado;
+  selectedFeature.properties.observacion = observacion;
+  selectedFeature.properties.fecha = fecha;
+
+  selectedLayer.setStyle({
+    color:getColor(nuevoEstado),
+    fillColor:getColor(nuevoEstado)
+  });
+
+  document.getElementById('estado').innerText = nuevoEstado;
+
+  guardarDatos();
+}
+
+// GUARDAR
+function guardarDatos() {
+  localStorage.setItem("geoData", JSON.stringify(geoData));
+}
+
+// VALIDAR OK
+function todosEnOK() {
+  return geoData.features.every(f => f.properties.estado === "OK");
+}
+
+// CIERRE CICLO
+function cerrarCiclo() {
+
+  if (!todosEnOK()) {
+    alert("Faltan zonas por completar");
+    return;
+  }
+
+  const ciclos = JSON.parse(localStorage.getItem("ciclos")) || [];
+
+  const resumen = geoData.features.map(f => ({
+    id:f.properties.id,
+    nombre:f.properties.nombre,
+    estado:f.properties.estado,
+    fecha:f.properties.fecha
+  }));
+
+  ciclos.push({
+    fecha_cierre: obtenerFechaActual(),
+    resumen
+  });
+
+  localStorage.setItem("ciclos", JSON.stringify(ciclos));
+
+  geoData.features.forEach(f=>{
+    f.properties.estado="NO";
+    f.properties.observacion="";
+    f.properties.fecha=null;
+  });
+
+  guardarDatos();
+  renderMapa();
+
+  alert("Ciclo cerrado");
+}
+
+// MARCAR TODO OK
+function marcarTodoOK() {
+
+  const fecha = obtenerFechaActual();
+
+  geoData.features.forEach(f=>{
+
+    if (!f.properties.historial)
+      f.properties.historial=[];
+
+    f.properties.historial.push({
+      estado:"OK",
+      observacion:"Masivo",
+      fecha
+    });
+
+    f.properties.estado="OK";
+    f.properties.observacion="Masivo";
+    f.properties.fecha=fecha;
+
+  });
+
+  guardarDatos();
+  renderMapa();
+}
+
+// RESUMEN
+function calcularResumen() {
+
+  let r={OK:0,INFO:0,NO:0,SIN_CLASIFICAR:0};
+
+  geoData.features.forEach(f=>{
+    let e=f.properties.estado;
+    if(!e) r.SIN_CLASIFICAR++;
+    else if(r[e]!=undefined) r[e]++;
+    else r.SIN_CLASIFICAR++;
+  });
+
+  return r;
+}
+
+// CIERRE DIA
+function cerrarDia() {
+
+  const dias = JSON.parse(localStorage.getItem("dias")) || [];
+
+  dias.push({
+    fecha: obtenerFechaActual(),
+    resumen: calcularResumen(),
+    poligonos: JSON.parse(JSON.stringify(geoData.features))
+  });
+
+  localStorage.setItem("dias", JSON.stringify(dias));
+
+  alert("Día cerrado");
+}
+
+// ULTIMO POLIGONO
+function obtenerUltimoPoligono() {
+
+  let ultimo=null;
+
+  geoData.features.forEach(f=>{
+    if(f.properties.fecha){
+      if(!ultimo || new Date(f.properties.fecha)>new Date(ultimo.properties.fecha))
+        ultimo=f;
+    }
+  });
+
+  return ultimo;
+}
+
+// CIERRE MES
+function cerrarMes() {
+
+  const meses = JSON.parse(localStorage.getItem("meses")) || [];
+  const ciclos = JSON.parse(localStorage.getItem("ciclos")) || [];
+  const dias = JSON.parse(localStorage.getItem("dias")) || [];
+
+  const ultimo = obtenerUltimoPoligono();
+
+  meses.push({
+    mes:new Date().toISOString().slice(0,7),
+    fecha_cierre:obtenerFechaActual(),
+    poligonos:JSON.parse(JSON.stringify(geoData.features)),
+    ciclos:JSON.parse(JSON.stringify(ciclos)),
+    dias:JSON.parse(JSON.stringify(dias)),
+    ultimo_poligono: ultimo ? ultimo.properties.nombre : "Ninguno"
+  });
+
+  localStorage.setItem("meses", JSON.stringify(meses));
+
+  // LIMPIAR TODO
+  localStorage.removeItem("ciclos");
+  localStorage.removeItem("dias");
+
+  geoData.features.forEach(f=>{
+    f.properties.estado="NO";
+    f.properties.observacion="";
+    f.properties.fecha=null;
+    f.properties.historial=[];
+  });
+
+  guardarDatos();
+  renderMapa();
+
+  alert("Mes cerrado y reiniciado");
+}
+
+</script>
+
+</body>
+</html>
